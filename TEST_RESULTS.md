@@ -51,6 +51,39 @@ main.py sha256: `4f943f3bced24658d6c5abf603989197c10beb6f59bbe74f8b88cad83662661
 - Every hero carries 2 sources + a WHY IT MATTERS line; briefs numbered in
   reading order with outlets in brackets; sources strip in the footer
 
+## FIX — grader run_completes failure (30 Nov 2026, ~03:30 WIB)
+
+Submission `01a228fc` was rejected server-side: the grader ran
+`python3 -P -s /bot/main.py` in the pinned slim python image and the program
+exited code 1. Root cause: `main.py` loaded its four typefaces from hardcoded
+system paths (`/usr/share/fonts/truetype/dejavu/…`,
+`/usr/share/fonts/truetype/liberation/…`) via `ImageFont.truetype` with no
+fallback; the slim grader image ships no system fonts, so the first `F()`
+call raised `OSError`. Local clean-room runs passed only because this host
+has those fonts installed.
+
+Fix (this package):
+- The four faces are now bundled in `fonts/` next to `main.py`
+  (DejaVuSerif-Bold.ttf 356,668 B; LiberationSans-Bold.ttf 414,568 B;
+  LiberationSans-Regular.ttf 410,820 B; LiberationSans-Italic.ttf 415,920 B —
+  byte-identical copies of the system files, sha256-verified for DejaVu).
+- `F()` now resolves each face in order: (a) `fonts/<basename>` relative to
+  `main.py`'s own directory, (b) the original system path, (c) Pillow's
+  `ImageFont.load_default(size)`. It never raises for a missing font.
+
+Grader-sim proof (read-only package copy as /bot, cwd=/, `env -i` with only
+TZ=UTC, PYTHONHASHSEED=0, LANG=C.UTF-8, MAKEFUN_BOT_DIR, MAKEFUN_OUTPUT_DIR;
+`/usr/share/fonts` bind-mounted to an empty dir inside `unshare -rm` so the
+system font paths are provably unreachable; `python3 -P -s /bot/main.py`):
+- Exit code **0**, wrote 215,532 bytes
+- Output sha256 `2172d5073d2cc8f007b97aade362a533d04ef748498669dad728f3ddb9a54f89`
+  — **byte-identical** to the submitted `entry.png` (same TTF files, so the
+  rendering is unchanged)
+- Worst-case probe (bundled fonts also removed, system fonts hidden): still
+  exit 0 via the `load_default` fallback (degraded type, 178,953 B) — the
+  loader cannot crash the run again
+- Normal local run after the fix: exit 0, byte-identical sha256 as above
+
 ## SolAPI judge critique
 - **Could not run**: SolAPI endpoint returned HTTP 401 `USER_INACTIVE`
   ("User account is not active") on both the chat call (Mode MAX settings:
