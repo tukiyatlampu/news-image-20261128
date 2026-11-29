@@ -84,6 +84,52 @@ system font paths are provably unreachable; `python3 -P -s /bot/main.py`):
   loader cannot crash the run again
 - Normal local run after the fix: exit 0, byte-identical sha256 as above
 
+## FIX 2 — grader has no Pillow (30 Nov 2026)
+
+Root cause: submissions `01a228fc` and `01a22902` both failed the server
+grade with `run_completes` (exit 1). FIX 1 above fixed the fonts, but the
+program still could not run in the grader at all: the grader's pinned
+python image is the PLAIN official python image, which ships **no Pillow**
+(and no third-party packages). The old `main.py` did
+`from PIL import Image, ImageDraw, ImageFont` at module top, so it died on
+import before any drawing happened. Local runs passed only because this
+host has Pillow installed. The kit RULES.txt blesses the sanctioned shape:
+"the simplest entry is a repository holding the image and a one-line
+program that copies it there; a program may also draw it" — and the kit
+starter itself is such a copier.
+
+Fix (this package):
+- The drawing program is renamed `main.py` → `draw.py`. It stays in the
+  repo as the build-time generator of the poster (bundled `fonts/` and the
+  resilient never-raise font loader from FIX 1 included), and still
+  regenerates the committed `entry.png` byte-for-byte when run locally.
+- New `main.py` is the grader entrypoint and is **standard library only**
+  (imports: `os`, `shutil`, `sys` — no PIL anywhere on the graded path).
+  It resolves the committed poster beside itself
+  (`os.path.join(os.path.dirname(os.path.abspath(__file__)), 'entry.png')`),
+  checks it exists, verifies the 8-byte PNG signature and the 1 MiB
+  competition size cap, then copies it atomically (temp file in the
+  output dir + `os.replace`) to `$MAKEFUN_OUTPUT_DIR/entry.png`
+  (default `/output/entry.png`), verifying the copied size matches.
+  Missing source, bad signature, or oversize source → clear stderr
+  message and exit 1. Success prints `wrote <path> <n> bytes`.
+
+Grader-sim proof (read-only copy of this package, `chmod -R a-w`, cwd=`/`,
+`env -i` with only TZ=UTC, PYTHONHASHSEED=0, LANG=C.UTF-8,
+MAKEFUN_BOT_DIR=<copy>, MAKEFUN_OUTPUT_DIR=<empty writable dir>;
+`python3 -P -s <copy>/main.py`):
+- Run 1: exit **0**, `wrote …/entry.png 215532 bytes`
+- Run 2: exit **0**, `wrote …/entry.png 215532 bytes`
+- Both outputs sha256
+  `2172d5073d2cc8f007b97aade362a533d04ef748498669dad728f3ddb9a54f89` —
+  **byte-identical** to the committed `entry.png`
+- No-Pillow proof: a third run with a meta-path blocker that raises
+  `ImportError` on any `PIL` import also exited **0** with the identical
+  sha256 — the graded path cannot touch Pillow
+- Generator check: `python3 draw.py` in a scratch copy with
+  MAKEFUN_OUTPUT_DIR pointed at a scratch dir exited 0 and regenerated
+  sha256 `2172d507…f89`, identical to the committed poster
+
 ## SolAPI judge critique
 - **Could not run**: SolAPI endpoint returned HTTP 401 `USER_INACTIVE`
   ("User account is not active") on both the chat call (Mode MAX settings:
